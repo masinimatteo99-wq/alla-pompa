@@ -8,12 +8,15 @@ con il metodo da pieno a pieno. Installabile come PWA e utilizzabile offline.
 - Inserimento, modifica ed eliminazione dei rifornimenti, pieni e parziali.
 - Consumi in km/L e L/100 km, spesa registrata e costo per chilometro.
 - Storico, medie ponderate e confronto tra intervalli completi.
-- Archivio locale ed esportazione e ripristino tramite backup JSON.
+- Archivio locale, azzeramento del diario e backup JSON.
+- Rimozione delle interruzioni segnalate per errore.
 
 Il primo pieno stabilisce il riferimento; il successivo chiude l'intervallo.
 Il calcolo include i parziali intermedi. Le medie si ottengono dai litri e dai
 chilometri complessivi degli intervalli completi. La spesa registrata comprende
 tutti gli acquisti, anche quelli che non rientrano ancora nei consumi misurati.
+Reinserire un rifornimento nello stesso punto di una lacuna la colma; dal menu
+si possono rimuovere le interruzioni o azzerare l'intero diario.
 
 ## Utilizzo
 

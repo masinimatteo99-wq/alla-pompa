@@ -216,3 +216,65 @@ test('solo lo storico scorre e riepiloghi e aggiunta restano visibili', async ({
   await expect(page.getByRole('heading', { name: 'COME LEGGIAMO I DATI' })).toBeVisible();
   await expect(page.locator('dialog')).toContainText('La media usa litri e km totali');
 });
+
+test('reinserire un rifornimento eliminato colma la lacuna', async ({ page }) => {
+  await add(page, '2026-01-01', '10000', '30', '1,8');
+  await add(page, '2026-01-10', '10500', '25', '1,8');
+  await expect(page.locator('.consumption')).toHaveText('20,00');
+  await page.getByRole('button', { name: 'Modifica rifornimento del 10.01.2026' }).click();
+  await page.getByRole('button', { name: 'Elimina registrazione', exact: true }).click();
+  await page.getByRole('button', { name: 'CONFERMA ELIMINAZIONE' }).click();
+  await expect(page.locator('.records > li')).toHaveCount(1);
+  await expect(page.locator('.consumption')).toHaveText('—,—');
+  await add(page, '2026-01-10', '10500', '25', '1,8');
+  await expect(page.locator('.records > li')).toHaveCount(2);
+  await expect(page.locator('.consumption')).toHaveText('20,00');
+  await expect(page.locator('.records')).not.toContainText('Nuovo riferimento');
+});
+
+test('rimuovere le interruzioni riprende la misura senza cancellare i rifornimenti', async ({ page }) => {
+  await add(page, '2026-01-01', '10000', '30', '1,8');
+  await add(page, '2026-01-05', '10300', '15', '1,8', false);
+  await add(page, '2026-01-10', '10700', '30', '1,8');
+  await expect(page.locator('.consumption')).toHaveText('15,56');
+  await page.getByRole('button', { name: 'Modifica rifornimento del 05.01.2026' }).click();
+  await page.getByRole('button', { name: 'Elimina registrazione', exact: true }).click();
+  await page.getByRole('button', { name: 'CONFERMA ELIMINAZIONE' }).click();
+  await expect(page.locator('.records > li')).toHaveCount(2);
+  await expect(page.locator('.consumption')).toHaveText('—,—');
+  await page.getByRole('button', { name: 'Impostazioni e backup' }).click();
+  await expect(page.locator('#clear-gaps')).toBeVisible();
+  await page.locator('#clear-gaps').click();
+  await expect(page.getByRole('heading', { name: 'RIMUOVI INTERRUZIONI' })).toBeVisible();
+  await page.locator('#confirm-clear-gaps').check();
+  await page.getByRole('button', { name: 'RIMUOVI INTERRUZIONI' }).click();
+  await expect(page.locator('dialog')).not.toBeVisible();
+  await expect(page.locator('.consumption')).toHaveText('23,33');
+  await expect(page.locator('.records > li')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Impostazioni e backup' }).click();
+  await expect(page.locator('#clear-gaps')).toHaveCount(0);
+});
+
+test('azzerare il diario riparte come al primo avvio', async ({ page }) => {
+  await add(page, '2026-01-01', '10000', '30', '1,8');
+  await add(page, '2026-01-10', '10500', '25', '1,8');
+  await expect(page.locator('.consumption')).toHaveText('20,00');
+  await page.getByRole('button', { name: 'Impostazioni e backup' }).click();
+  await page.locator('[name=vehicle]').fill('Auto di prova');
+  await page.getByRole('button', { name: 'SALVA NOME' }).click();
+  await page.getByRole('button', { name: 'Impostazioni e backup' }).click();
+  await page.locator('#reset-diary').click();
+  await expect(page.getByRole('heading', { name: 'AZZERA IL DIARIO' })).toBeVisible();
+  await page.locator('#confirm-reset').check();
+  await page.getByRole('button', { name: 'AZZERA DEFINITIVAMENTE' }).click();
+  await expect(page.locator('dialog')).not.toBeVisible();
+  await expect(page.locator('.records > li')).toHaveCount(0);
+  await expect(page.locator('.consumption')).toHaveText('—,—');
+  await expect(page.locator('.status-line')).toContainText('Serve un pieno completo di riferimento');
+  await expect(page.locator('.vehicle')).toHaveText('Auto di prova');
+  await page.reload();
+  await expect(page.locator('.records > li')).toHaveCount(0);
+  await add(page, '2026-02-01', '20000', '30', '1,8');
+  await add(page, '2026-02-10', '20500', '25', '1,8');
+  await expect(page.locator('.consumption')).toHaveText('20,00');
+});

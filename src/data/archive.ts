@@ -135,3 +135,24 @@ export function removeRefueling(archive: Archive, id: string, actualPurchase: bo
   if (actualPurchase || removed.breakBefore) gaps.push({ date: removed.date, odometerKm: removed.odometerKm });
   return validateArchive({ ...archive, refuelings: sorted, gaps });
 }
+
+/** Reinserire un rifornimento nello stesso punto di una lacuna la colma. */
+export function upsertRefueling(archive: Archive, record: Refueling): Archive {
+  const gaps = archive.gaps.filter((gap) => compareCoordinates(gap, record) !== 0);
+  const refuelings = archive.refuelings.filter((entry) => entry.id !== record.id);
+  refuelings.push(record);
+  return validateArchive({ ...archive, refuelings, gaps });
+}
+
+/** Rimuove le interruzioni segnalate, conservando rifornimenti e veicolo. */
+export function clearGaps(archive: Archive): Archive {
+  return validateArchive({ ...archive, gaps: [] });
+}
+
+/** Riporta il diario allo stato iniziale; il nome del veicolo può essere conservato. */
+export function resetArchive(archive: Archive, keepVehicle = true): Archive {
+  return validateArchive({
+    ...emptyArchive(),
+    ...(keepVehicle ? { vehicle: archive.vehicle } : {}),
+  });
+}

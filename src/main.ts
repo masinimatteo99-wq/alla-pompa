@@ -3,7 +3,7 @@ import '@fontsource/roboto-mono/latin-500.css';
 import './style.css';
 import { parseThousandths } from './domain/calculations';
 import type { Refueling } from './domain/models';
-import { calculateArchive, exportBackup, importBackup, measurementRecords, removeRefueling, sortedRefuelings } from './data/archive';
+import { calculateArchive, clearGaps, exportBackup, importBackup, measurementRecords, removeRefueling, resetArchive, sortedRefuelings, upsertRefueling } from './data/archive';
 import type { Archive } from './data/archive';
 import { loadArchive, saveArchive } from './data/storage';
 import type { StoredArchive } from './data/storage';
@@ -173,9 +173,7 @@ function editRefueling(record?: Refueling) {
           liters: String(fields.get('liters')).trim(), pricePerLiter: String(fields.get('price')).trim(),
           full: fields.has('full'), breakBefore: fields.has('break'),
         };
-        const records = stored.data.refuelings.filter((r) => r.id !== newRecord.id);
-        records.push(newRecord);
-        await commit({ ...stored.data, refuelings: records }, 'Rifornimento salvato sul dispositivo.');
+        await commit(upsertRefueling(stored.data, newRecord), 'Rifornimento salvato sul dispositivo.');
       } catch (error) { showError(error); }
     })();
   });
@@ -216,6 +214,14 @@ function settings() {
     <button class="secondary-button" id="export-backup">ESPORTA BACKUP JSON ↓</button>
     <label class="file-label" for="import-file">IMPORTA BACKUP JSON ↑</label><input class="file-input" id="import-file" type="file" accept=".json,application/json" />
     <p class="field-hint">Il ripristino sostituisce l’intero diario, dopo un controllo e una conferma. Non unisce due archivi.</p>
+    <hr /><h3>MISURAZIONE</h3>
+    ${stored.data.gaps.length
+      ? `<p>${stored.data.gaps.length === 1 ? 'C’è 1 interruzione segnalata' : `Ci sono ${stored.data.gaps.length} interruzioni segnalate`} da registrazioni eliminate. Rimuovile solo se sai che non mancano acquisti reali.</p>
+    <button class="secondary-button" id="clear-gaps">RIMUOVI INTERRUZIONI</button>`
+      : '<p class="field-hint">Nessuna interruzione segnalata.</p>'}
+    <hr /><h3>AZZERA IL DIARIO</h3>
+    <p class="field-hint">Elimina rifornimenti e interruzioni. L’operazione non può essere annullata.</p>
+    <button class="secondary-button danger" id="reset-diary">AZZERA IL DIARIO</button>
     <hr /><h3>APP E USO OFFLINE</h3>
     <p id="pwa-state" role="status"></p>
     <p class="field-hint">La cache conserva l’interfaccia; il diario resta in IndexedDB. Anche offline conserva un backup fuori dal browser.</p>
@@ -236,6 +242,8 @@ function settings() {
     void commit({ ...stored.data, vehicle: { ...stored.data.vehicle, name } }, 'Nome del veicolo aggiornato.').catch(showError);
   });
   modal.querySelector('#export-backup')!.addEventListener('click', downloadBackup);
+  modal.querySelector('#clear-gaps')?.addEventListener('click', confirmClearGaps);
+  modal.querySelector('#reset-diary')!.addEventListener('click', confirmReset);
   modal.querySelector('#import-file')!.addEventListener('change', (event) => {
     const file = (event.target as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -300,6 +308,47 @@ function confirmImport(archive: Archive, revision: number) {
   });
 }
 
+function confirmClearGaps() {
+  const count = stored.data.gaps.length;
+  openDialog('RIMUOVI INTERRUZIONI', `<p>${count === 1 ? 'Verrà rimossa 1 interruzione' : `Verranno rimosse ${count} interruzioni`} dalla misurazione.</p>
+    <p>I rifornimenti restano intatti. Usa questa opzione solo se sai che non mancano acquisti reali: rimuovere una lacuna può produrre consumi non veri.</p>
+    <label class="checkbox"><input type="checkbox" id="confirm-clear-gaps" /><span>Confermo la rimozione delle interruzioni</span></label>
+    <button class="primary-button" id="do-clear-gaps">RIMUOVI INTERRUZIONI</button>`);
+  modal.querySelector('#do-clear-gaps')!.addEventListener('click', () => {
+    void (async () => {
+      try {
+        if (!modal.querySelector<HTMLInputElement>('#confirm-clear-gaps')!.checked) {
+          throw new Error('Conferma la rimozione delle interruzioni prima di procedere.');
+        }
+        await commit(clearGaps(stored.data), 'Interruzioni rimosse. Calcoli aggiornati.');
+      } catch (error) { showError(error); }
+    })();
+  });
+}
+
+function confirmReset() {
+  const count = stored.data.refuelings.length;
+  const gaps = stored.data.gaps.length;
+  openDialog('AZZERA IL DIARIO', `<p>Verranno eliminati <strong>${count} ${count === 1 ? 'rifornimento' : 'rifornimenti'}</strong>${gaps ? ` e <strong>${gaps} ${gaps === 1 ? 'interruzione' : 'interruzioni'}</strong>` : ''}.</p>
+    <p>L’operazione non può essere annullata. Se vuoi conservare una copia, esporta prima il backup.</p>
+    <button class="secondary-button" id="before-reset">ESPORTA IL DIARIO ATTUALE ↓</button>
+    <label class="checkbox"><input type="checkbox" id="confirm-reset" /><span>Confermo di voler azzerare il diario</span></label>
+    <label class="checkbox"><input type="checkbox" id="reset-vehicle" /><span>Ripristina anche il nome del veicolo</span></label>
+    <button class="primary-button danger" id="do-reset">AZZERA DEFINITIVAMENTE</button>`);
+  modal.querySelector('#before-reset')!.addEventListener('click', downloadBackup);
+  modal.querySelector('#do-reset')!.addEventListener('click', () => {
+    void (async () => {
+      try {
+        if (!modal.querySelector<HTMLInputElement>('#confirm-reset')!.checked) {
+          throw new Error('Conferma l’azzeramento prima di procedere.');
+        }
+        const keepVehicle = !modal.querySelector<HTMLInputElement>('#reset-vehicle')!.checked;
+        await commit(resetArchive(stored.data, keepVehicle), 'Diario azzerato. Puoi ripartire dal primo pieno.');
+      } catch (error) { showError(error); }
+    })();
+  });
+}
+
 root.addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
   if (!button || saving) return;
@@ -310,7 +359,7 @@ root.addEventListener('click', (event) => {
       <p>Il valore principale è in km/L; sotto trovi l’equivalente in L/100 km.</p>
       <p>Nello storico, ↑ verde indica un consumo migliorato, ↓ rossa un consumo peggiorato e = giallo un consumo uguale rispetto all’intervallo completo precedente. Il confronto usa i dati non arrotondati, includendo i parziali. Per il primo intervallo non c’è ancora un confronto.</p>
       <p>€/km indica la spesa di carburante acquistato negli intervalli completi, non il costo storico esatto della benzina bruciata. La spesa registrata include invece tutti gli acquisti.</p>
-      <p>Per risultati confrontabili, fermati al primo arresto automatico della pompa. Se manca un rifornimento, segnala l’interruzione nel modulo successivo.</p>
+      <p>Per risultati confrontabili, fermati al primo arresto automatico della pompa. Se manca un rifornimento, segnala l’interruzione nel modulo successivo. Dal menu puoi rimuovere le interruzioni segnalate per errore o azzerare il diario.</p>
       <p>I dati restano sul dispositivo. Puoi esportare un backup dal menu del diario.</p>`);
   }
   if (button.dataset.action === 'edit') {

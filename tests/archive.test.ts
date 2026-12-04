@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { calculateArchive, emptyArchive, exportBackup, importBackup, removeRefueling, validateArchive } from '../src/data/archive';
+import { calculateArchive, clearGaps, emptyArchive, exportBackup, importBackup, removeRefueling, resetArchive, upsertRefueling, validateArchive } from '../src/data/archive';
 import type { Archive } from '../src/data/archive';
 import { loadArchive, saveArchive } from '../src/data/storage';
 
@@ -74,6 +74,45 @@ describe('Backup e interruzioni', () => {
     const data = fixture();
     data.refuelings[1] = { ...data.refuelings[1]!, breakBefore: true };
     expect(calculateArchive(removeRefueling(data, 'p', false)).average).toBeNull();
+  });
+
+  it('reinserire un rifornimento nello stesso punto colma la lacuna', () => {
+    const removed = removeRefueling(fixture(), 'b', true);
+    expect(calculateArchive(removed).average).toBeNull();
+    const restored = upsertRefueling(removed, {
+      id: 'b-nuovo', date: '2026-01-10', odometerKm: 1600,
+      liters: '26', pricePerLiter: '1,7', full: true,
+    });
+    expect(restored.gaps).toEqual([]);
+    expect(calculateArchive(restored).average?.litersPer100Km).toBeCloseTo(36 / 600 * 100);
+  });
+
+  it('un rifornimento in un altro punto non rimuove la lacuna', () => {
+    const removed = removeRefueling(fixture(), 'b', true);
+    const moved = upsertRefueling(removed, {
+      id: 'c', date: '2026-01-11', odometerKm: 1700,
+      liters: '20', pricePerLiter: '1,7', full: true,
+    });
+    expect(moved.gaps).toHaveLength(1);
+  });
+
+  it('rimuovere le interruzioni conserva i rifornimenti e riprende la misura', () => {
+    const interrupted = removeRefueling(fixture(), 'p', true);
+    expect(calculateArchive(interrupted).average).toBeNull();
+    const cleared = clearGaps(interrupted);
+    expect(cleared.gaps).toEqual([]);
+    expect(cleared.refuelings).toHaveLength(2);
+    expect(calculateArchive(cleared).average?.litersPer100Km).toBeCloseTo(26 / 600 * 100);
+  });
+
+  it('azzerare il diario elimina dati e lacune, conservando il nome se richiesto', () => {
+    const data = { ...fixture(), vehicle: { id: 'v', name: 'Auto di prova' } };
+    const interrupted = removeRefueling(data, 'b', true);
+    const cleared = resetArchive(interrupted);
+    expect(cleared.refuelings).toEqual([]);
+    expect(cleared.gaps).toEqual([]);
+    expect(cleared.vehicle.name).toBe('Auto di prova');
+    expect(resetArchive(interrupted, false).vehicle.name).toBe('La mia auto');
   });
 });
 
